@@ -67,6 +67,9 @@ summary: 使用 sau 登录抖音并发布视频或图文。
 - 如果 `sau` 不可用，按 `references/runtime-requirements.md` 里的回退方式处理
 - 当用户明确指定无头或有头模式时，显式传 `--headless` 或 `--headed`
 - 只有用户明确要求定时发布时，才使用 `--schedule`
+- 抖音每个作品最多只能添加 5 个话题，`--tags` 不要超过 5 个；用户给的话题超过 5 个时，不要擅自截断或全部传入，先用提问工具（如 AskUserQuestion）让用户选择“保留前 5 个”还是“重新手工输入”
+- 用户同时提供竖封面和横封面时，分别传 `--thumbnail-portrait` 和 `--thumbnail-landscape`
+- 不传 `--declaration` 时自主声明默认「内容为个人观点或见解」；可选值见 `references/cli-contract.md`
 - 如果登录流程生成了本地二维码图片，不要只把图片路径告诉用户
 - 二维码图片本身就是给用户扫码的，优先直接把本地图片展示/发送给用户
 

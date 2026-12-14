@@ -41,7 +41,10 @@ sau douyin upload-video \
   [--desc "<description>"] \
   [--tags tag1,tag2] \
   [--schedule "YYYY-MM-DD HH:MM"] \
-  [--thumbnail <image-path>] \
+  [--thumbnail-portrait <3x4-image-path>] \
+  [--thumbnail-landscape <4x3-image-path>] \
+  [--declaration "<declaration>"] \
+  [--collection "<collection>"] \
   [--product-link <url>] \
   [--product-title "<title>"] \
   [--debug] \
@@ -56,12 +59,32 @@ sau douyin upload-video \
   - `--desc`
   - `--tags`
   - `--schedule`
-  - `--thumbnail`
+  - `--thumbnail-portrait`：竖封面（3:4）；旧参数 `--thumbnail` 等同于它
+  - `--thumbnail-landscape`：横封面（4:3）；可与 `--thumbnail-portrait` 同时传，两张封面都会设置
+  - `--declaration`：自主声明，必须是弹窗里的原文；不传时默认「内容为个人观点或见解」
+  - `--collection`：加入已存在的合集
   - `--product-link`
   - `--product-title`
   - `--debug`
   - `--headless`
   - `--headed`
+
+## 自主声明
+
+抖音声明弹窗为单选，没有「原创」选项，可选值：
+
+- `内容由AI生成`
+- `内容为个人观点或见解`（默认）
+- `内容为转载信息`
+- `内容含营销推广信息`
+- `虚构演绎，仅供娱乐`
+- `无需添加自主声明`
+
+声明会作为标签展示给观众；用户内容明显不属于默认类型时，按用户意图显式传 `--declaration`。
+
+## 上传失败重试
+
+视频上传中页面报「上传失败」时 CLI 会自动重传，最多 3 次；仍失败则命令报错退出，不会无限重传。
 
 ### 上传图文
 
@@ -88,6 +111,11 @@ sau douyin upload-note \
   - `--debug`
   - `--headless`
   - `--headed`
+
+## 话题数量限制
+
+- 抖音每个作品最多只能添加 5 个话题，`upload-video` 和 `upload-note` 的 `--tags` 都不要超过 5 个
+- 用户给的话题超过 5 个时，先用提问工具询问用户：保留前 5 个，还是重新手工输入 5 个以内的话题
 
 ## 发布策略
 

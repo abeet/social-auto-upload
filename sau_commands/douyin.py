@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from uploader.douyin_uploader.main import (
+    DOUYIN_DEFAULT_DECLARATION,
     DOUYIN_PUBLISH_STRATEGY_IMMEDIATE,
     DOUYIN_PUBLISH_STRATEGY_SCHEDULED,
     DouYinNote,
@@ -40,16 +41,16 @@ def register(platform_parsers):
     upload_video_parser.add_argument("--file", required=True, type=existing_file_path, help="Video file path")
     upload_video_parser.add_argument("--title", required=True, help="Video title")
     upload_video_parser.add_argument("--desc", default="", help="Optional video description")
-    upload_video_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2")
+    upload_video_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2 (Douyin allows at most 5)")
     upload_video_parser.add_argument("--schedule", type=schedule_value, help=f"Schedule time in {schedule_help}")
     upload_video_parser.add_argument("--thumbnail", type=existing_file_path, help="Optional 3:4 portrait thumbnail path")
-    upload_video_parser.add_argument("--thumbnail-landscape", type=existing_file_path, help="Optional 4:3 landscape thumbnail path")
-    upload_video_parser.add_argument("--thumbnail-portrait", type=existing_file_path, help="Optional 3:4 portrait thumbnail path")
+    upload_video_parser.add_argument("--thumbnail-landscape", type=existing_file_path, help="Optional 4:3 landscape thumbnail path; can be combined with --thumbnail-portrait")
+    upload_video_parser.add_argument("--thumbnail-portrait", type=existing_file_path, help="Optional 3:4 portrait thumbnail path; can be combined with --thumbnail-landscape")
     upload_video_parser.add_argument("--product-link", default="", help="Optional product link")
     upload_video_parser.add_argument("--product-title", default="", help="Optional product title")
     upload_video_parser.add_argument(
         "--declaration",
-        help="Exact Douyin self-declaration option text; omitted means do not set one",
+        help=f"Exact Douyin self-declaration option text; defaults to {DOUYIN_DEFAULT_DECLARATION}",
     )
     upload_video_parser.add_argument("--collection", default=None, help="Optional collection name to add the work into (must already exist)")
     add_runtime_flags(upload_video_parser)
@@ -60,7 +61,7 @@ def register(platform_parsers):
     upload_note_parser.add_argument("--title", required=True, help="Note title")
     upload_note_parser.add_argument("--note", default="", help="Optional note content")
     upload_note_parser.add_argument("--notef", default="", help="Read note content from file (txt/md)")
-    upload_note_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2")
+    upload_note_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2 (Douyin allows at most 5)")
     upload_note_parser.add_argument("--bgm", default="", help="BGM music name to search and select")
     upload_note_parser.add_argument("--schedule", type=schedule_value, help=f"Schedule time in {schedule_help}")
     add_runtime_flags(upload_note_parser)

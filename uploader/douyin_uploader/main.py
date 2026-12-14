@@ -23,6 +23,12 @@ from utils.log import douyin_logger
 
 DOUYIN_PUBLISH_STRATEGY_IMMEDIATE = "immediate"
 DOUYIN_PUBLISH_STRATEGY_SCHEDULED = "scheduled"
+# 未显式指定自主声明时的默认选项（用户指定）。抖音声明弹窗没有「原创」项；
+# 此前默认「内容由AI生成」会给每个作品都打上 AI 标签。注意该声明会作为标签展示给观众。
+DOUYIN_DEFAULT_DECLARATION = "内容为个人观点或见解"
+# 视频上传失败后的最大重传次数。以前检测到「上传失败」就无限重传，
+# 遇到必然失败的情况（如注入脚本破坏分片上传）进程会永久挂起。
+DOUYIN_VIDEO_UPLOAD_RETRY_LIMIT = 3
 
 
 def _msg(emoji: str, text: str) -> str:
@@ -792,6 +798,35 @@ class DouYinVideo(DouYinBaseUploader):
         douyin_logger.warning(_msg("😵", "视频上传摔了一跤，小人马上重新上传"))
         await page.locator('div.progress-div [class^="upload-btn-input"]').set_input_files(self.file_path)
 
+    async def wait_for_video_upload(self, page: Page) -> None:
+        """等待视频上传完成；检测到「上传失败」时重传，超过上限抛错。
+
+        以前失败后无限重传：遇到必然失败的情况（如 stealth.min.js 破坏分片上传）进程永久挂起，
+        调用方既拿不到错误也无法收尾。
+        """
+        upload_retries = 0
+        while True:
+            try:
+                if await page.locator('[class^="long-card"] div:has-text("重新上传")').count() > 0:
+                    douyin_logger.success(_msg("🥳", "视频已经传完啦"))
+                    return
+                douyin_logger.info(_msg("🏃", "小人正在努力上传视频"))
+                await asyncio.sleep(2)
+                failed = await page.locator('div.progress-div > div:has-text("上传失败")').count()
+            except Exception:
+                douyin_logger.debug(_msg("🧍", "小人还在等视频上传完成"))
+                await asyncio.sleep(2)
+                continue
+            if not failed:
+                continue
+            if upload_retries >= DOUYIN_VIDEO_UPLOAD_RETRY_LIMIT:
+                raise RuntimeError(f"抖音视频上传失败，已重传 {upload_retries} 次仍未成功")
+            upload_retries += 1
+            douyin_logger.error(
+                _msg("😵", f"检测到上传失败，小人准备第 {upload_retries}/{DOUYIN_VIDEO_UPLOAD_RETRY_LIMIT} 次重传")
+            )
+            await self.handle_upload_error(page)
+
     async def handle_auto_video_cover(self, page):
         if await page.get_by_text("请设置封面后再发布").first.is_visible():
             douyin_logger.info(_msg("🧍", "发布前还得先把封面弄好"))
@@ -812,6 +847,41 @@ class DouYinVideo(DouYinBaseUploader):
                 except Exception as e:
                     douyin_logger.warning(_msg("😵", f"推荐封面没选成功: {e}"))
         return False
+
+    async def upload_cover_images(self, page: Page, cover_locator) -> None:
+        """在封面弹窗内上传竖封面、横封面；两者都给时都上传。
+
+        必须先竖后横：抖音会把竖封面底图自动同步到横封面页，先传横封面会被随后的竖封面覆盖。
+        未激活的 tab 不渲染上传区（实测弹窗内始终只有一个 main-text 上传区），
+        所以每次切 tab 后都要重新定位上传 input。
+        """
+        covers = (
+            ("设置竖封面", self.thumbnail_portrait_path, "竖版"),
+            ("设置横封面", self.thumbnail_landscape_path, "横版"),
+        )
+        for tab_text, cover_path, cover_label in covers:
+            if not cover_path:
+                continue
+            # 弹窗默认在“设置竖封面”页；防御性点一下 tab（已激活则忽略）
+            try:
+                await cover_locator.get_by_text(tab_text, exact=True).first.click(timeout=3000)
+                await page.wait_for_timeout(800)
+            except Exception:
+                pass
+            # 封面弹窗内有两个 input.semi-upload-hidden-input（各自还带一个 -replace 兄弟）：
+            #   ① 左侧「生成参考图」(AI封面参考图)——drag 区是 semi-upload-drag-area-custom，只有个 + 图标；
+            #   ② 帧选择区「上传封面」——drag 区含 .semi-upload-drag-area-main-text「点击上传文件或拖拽…」。
+            # 旧代码用 .first 取到了①，封面被塞进 AI 参考图槽→真封面没设上、检测/AI生成一直转，
+            # 「完成」永远关不掉弹窗→挡住发布→超时（用户 F12 实测的真根因）。
+            # 改为按 main-text 拖拽区精确定位②的上传 input，取不到再 .last 兜底。
+            cover_upload = cover_locator.locator(
+                '.semi-upload:has(.semi-upload-drag-area-main-text) input.semi-upload-hidden-input'
+            ).first
+            if await cover_upload.count() == 0:
+                cover_upload = cover_locator.locator("input.semi-upload-hidden-input").last
+            await cover_upload.set_input_files(cover_path)
+            await page.wait_for_timeout(3000)
+            douyin_logger.info(_msg("🖼️", f"{cover_label}封面已上传到预览"))
 
     async def set_thumbnail(self, page: Page):
         if not self.thumbnail_landscape_path and not self.thumbnail_portrait_path:
@@ -872,37 +942,7 @@ class DouYinVideo(DouYinBaseUploader):
 
         await page.wait_for_timeout(1500)
 
-        # 封面弹窗内有两个 input.semi-upload-hidden-input（各自还带一个 -replace 兄弟）：
-        #   ① 左侧「生成参考图」(AI封面参考图)——drag 区是 semi-upload-drag-area-custom，只有个 + 图标；
-        #   ② 帧选择区「上传封面」——drag 区含 .semi-upload-drag-area-main-text「点击上传文件或拖拽…」。
-        # 旧代码用 .first 取到了①，封面被塞进 AI 参考图槽→真封面没设上、检测/AI生成一直转，
-        # 「完成」永远关不掉弹窗→挡住发布→超时（用户 F12 实测的真根因）。
-        # 改为按 main-text 拖拽区精确定位②的上传 input，取不到再 .last 兜底。
-        cover_upload = cover_locator.locator(
-            '.semi-upload:has(.semi-upload-drag-area-main-text) input.semi-upload-hidden-input'
-        ).first
-        if await cover_upload.count() == 0:
-            cover_upload = cover_locator.locator("input.semi-upload-hidden-input").last
-
-        if self.thumbnail_portrait_path:
-            # 弹窗默认就在“设置竖封面”页；防御性点一下 tab（已激活则忽略）
-            try:
-                await cover_locator.get_by_text("设置竖封面", exact=True).first.click(timeout=3000)
-                await page.wait_for_timeout(800)
-            except Exception:
-                pass
-            await cover_upload.set_input_files(self.thumbnail_portrait_path)
-            await page.wait_for_timeout(3000)
-            douyin_logger.info(_msg("🖼️", "竖版封面已上传到预览"))
-        elif self.thumbnail_landscape_path:
-            try:
-                await cover_locator.get_by_text("设置横封面", exact=True).first.click(timeout=3000)
-                await page.wait_for_timeout(800)
-            except Exception:
-                pass
-            await cover_upload.set_input_files(self.thumbnail_landscape_path)
-            await page.wait_for_timeout(3000)
-            douyin_logger.info(_msg("🖼️", "横版封面已上传到预览"))
+        await self.upload_cover_images(page, cover_locator)
 
         # ── 等"完成"按钮解禁：封面图处理完成前，"完成"是 semi-button-disabled，点了无效 ──
         def _finish_btn():
@@ -978,7 +1018,9 @@ class DouYinVideo(DouYinBaseUploader):
             storage_state=f"{self.account_file}",
             permissions=["geolocation"],
         )
-        context = await set_init_script(context)
+        # 视频上传不能注入 stealth.min.js：2026-12 实测注入后抖音分片上传只发出初始化请求、
+        # 后续分片不再发送，约 60s 后页面报"上传失败"并无限重传；不注入时 9 秒上传成功
+        # （Chromium 与系统 Chrome 结果一致）。patchright 已自带反自动化检测，无需 stealth。
 
         page = await context.new_page()
         await page.goto("https://creator.douyin.com/creator-micro/content/upload", wait_until="domcontentloaded", timeout=90000)
@@ -1026,30 +1068,16 @@ class DouYinVideo(DouYinBaseUploader):
         await self.fill_title_and_description(page, self.title, self.desc, self.tags)
         douyin_logger.info(_msg("🏷️", f"小人一共贴了 {len(self.tags)} 个话题"))
 
-        while True:
-            try:
-                number = await page.locator('[class^="long-card"] div:has-text("重新上传")').count()
-                if number > 0:
-                    douyin_logger.success(_msg("🥳", "视频已经传完啦"))
-                    break
-                douyin_logger.info(_msg("🏃", "小人正在努力上传视频"))
-                await asyncio.sleep(2)
-                if await page.locator('div.progress-div > div:has-text("上传失败")').count():
-                    douyin_logger.error(_msg("😵", "检测到上传失败，小人准备重试"))
-                    await self.handle_upload_error(page)
-            except Exception:
-                douyin_logger.debug(_msg("🧍", "小人还在等视频上传完成"))
-                await asyncio.sleep(2)
+        await self.wait_for_video_upload(page)
 
         if self.productLink and self.productTitle:
             douyin_logger.info(_msg("🛒", "小人正在设置商品链接"))
             await self.set_product_link(page, self.productLink, self.productTitle)
             douyin_logger.info(_msg("🥳", "商品链接设置完成"))
 
-        # 自主声明：本项目成片含 AI 生成内容（TTS 配音 / AI 字幕 / AI 前贴片），
-        # 按平台合规如实选「内容由AI生成」（与转载等并列，单选，无二级选项、无需填来源）。
+        # 自主声明：未指定时用 DOUYIN_DEFAULT_DECLARATION（单选，无二级选项、无需填来源）
         if not self.declaration:
-            self.declaration = "内容由AI生成"
+            self.declaration = DOUYIN_DEFAULT_DECLARATION
         await self.apply_self_declaration(page)
 
         # 先归集：此时尚未打开封面弹窗，避免 dy-creator-content-portal 封面浮层拦截合集下拉
