@@ -1,3 +1,24 @@
+# AI Agent Workflow
+.zcode/plans/
+.playwright-mcp/
+.serena/
+.spec-workflow/approvals/
+.spec-workflow/archive/
+.spec-workflow/templates/
+.spec-workflow/user-templates/
+.spec-workflow/**/*Logs/
+.spec-workflow/**/taskes.md
+.zcf/plan/history/
+# Keep nested Git worktrees ignored; publish handoff documents from the root docs/ directory.
+.superpowers/
+**/superpowers/plans/
+!/docs/superpowers/plans/
+/docs/superpowers/plans/*
+!/docs/superpowers/plans/2026-11-18-document-object-model-unification-plan.md
+/findings.md
+/progress.md
+/task_plan.md
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
