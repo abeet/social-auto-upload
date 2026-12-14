@@ -30,6 +30,8 @@ def register(platform_parsers):
     bilibili_upload_video_parser.add_argument("--title", required=True, help="Video title")
     bilibili_upload_video_parser.add_argument("--desc", required=True, help="Video description")
     bilibili_upload_video_parser.add_argument("--tid", required=True, type=int, help="Bilibili category id")
+    # 新版分区（如 1011 人工智能）只存在于 tid_v2 体系，旧版 --tid 无法表达，故单独透传给 biliup。
+    bilibili_upload_video_parser.add_argument("--tid-v2", type=int, help="Optional Bilibili new-style category id (tid_v2), e.g. 1011")
     bilibili_upload_video_parser.add_argument("--tags", default="", help="Comma-separated tags, such as tag1,tag2")
     bilibili_upload_video_parser.add_argument("--thumbnail", type=existing_file_path, help="Optional Bilibili cover image path")
     bilibili_upload_video_parser.add_argument("--schedule", type=schedule_value, help=f"Schedule time in {schedule_help}")
@@ -45,6 +47,7 @@ class BilibiliVideoUploadRequest:
     tags: list[str]
     publish_date: datetime | int
     thumbnail_file: Path | None = None
+    tid_v2: int | None = None
 
 
 async def login_bilibili_account(account_name: str) -> dict:
@@ -96,6 +99,8 @@ async def upload_bilibili_video(request: BilibiliVideoUploadRequest) -> Path:
         "--tid",
         str(request.tid),
     ]
+    if request.tid_v2 is not None:
+        arguments.extend(["--tid-v2", str(request.tid_v2)])
     if request.tags:
         arguments.extend(["--tag", ",".join(request.tags)])
     if request.thumbnail_file:
@@ -133,6 +138,7 @@ async def run(args):
             tags=parse_tags(args.tags),
             publish_date=args.schedule or 0,
             thumbnail_file=args.thumbnail,
+            tid_v2=args.tid_v2,
         )
         await upload_bilibili_video(request)
         print(f"Bilibili video upload submitted: {request.video_file}")
