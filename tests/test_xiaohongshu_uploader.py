@@ -89,6 +89,27 @@ class RecordingPage:
         return self.locators[selector]
 
 
+class PublishPage:
+    """记录发布按钮点击；第 success_on_attempt 次点击后才“跳转成功页”，None 表示永不成功。"""
+
+    def __init__(self, success_on_attempt):
+        self.success_on_attempt = success_on_attempt
+        self.clicks = []
+
+    def locator(self, selector):
+        page = self
+
+        class _Button:
+            async def click(self):
+                page.clicks.append(selector)
+
+        return _Button()
+
+    async def wait_for_url(self, pattern, timeout=None):
+        if self.success_on_attempt is None or len(self.clicks) < self.success_on_attempt:
+            raise TimeoutError("still on publish page")
+
+
 class XiaohongshuUploaderTests(unittest.TestCase):
     def test_creator_urls_keep_xiaohongshu_domain_by_default(self):
         with patch.dict(os.environ, {"SAU_XHS_CREATOR_BASE_URL": ""}):
@@ -264,6 +285,62 @@ class XiaohongshuUploaderTests(unittest.TestCase):
         )
         self.assertNotIn(("type", "", None), page.keyboard.actions)
         self.assertIn(("type", "#话题1", 30), page.keyboard.actions)
+
+    def test_original_content_is_not_declared_as_repost(self):
+        # 回归：未提供转载来源时，不得触碰「添加内容类型声明」，避免原创被标为转载。
+        app = xhs_main.XiaoHongShuVideo(
+            title="标题内容",
+            file_path="demo.mp4",
+            tags=[],
+            publish_date=0,
+            account_file="account.json",
+        )
+        page = AsyncMock()
+
+        asyncio.run(app.check_original_declaration(page))
+
+        self.assertEqual(page.mock_calls, [])
+
+    def _publish_app(self, publish_strategy=xhs_main.XIAOHONGSHU_PUBLISH_STRATEGY_IMMEDIATE):
+        return xhs_main.XiaoHongShuVideo(
+            title="标题内容",
+            file_path="demo.mp4",
+            tags=[],
+            publish_date=0,
+            account_file="account.json",
+            publish_strategy=publish_strategy,
+            debug=False,
+        )
+
+    def test_publish_stops_after_attempt_limit_instead_of_hanging(self):
+        # 回归：发布按钮以前是无上限 while True，页面卡住时进程会永久挂起。
+        page = PublishPage(success_on_attempt=None)
+
+        with patch.object(xhs_main, "XIAOHONGSHU_PUBLISH_ATTEMPTS", 3), \
+                patch.object(xhs_main.asyncio, "sleep", AsyncMock()):
+            with self.assertRaises(RuntimeError) as ctx:
+                asyncio.run(self._publish_app().click_publish_until_success(page, "视频"))
+
+        self.assertEqual(page.clicks, ['button:has-text("发布")'] * 3)
+        self.assertIn("连续失败 3 次", str(ctx.exception))
+
+    def test_publish_returns_once_success_page_is_reached(self):
+        # 视频上传未完成时前几次会失败，成功后必须立即停止点击，避免重复发布。
+        page = PublishPage(success_on_attempt=2)
+
+        with patch.object(xhs_main.asyncio, "sleep", AsyncMock()):
+            asyncio.run(self._publish_app().click_publish_until_success(page, "视频"))
+
+        self.assertEqual(len(page.clicks), 2)
+
+    def test_scheduled_publish_only_clicks_schedule_button(self):
+        # 定时发布只能点「定时发布」，误点「发布」会变成立即公开。
+        page = PublishPage(success_on_attempt=1)
+        app = self._publish_app(xhs_main.XIAOHONGSHU_PUBLISH_STRATEGY_SCHEDULED)
+
+        asyncio.run(app.click_publish_until_success(page, "视频"))
+
+        self.assertEqual(page.clicks, ['button:has-text("定时发布")'])
 
     def test_note_title_defaults_do_not_override_explicit_title(self):
         app = xhs_main.XiaoHongShuNote(
