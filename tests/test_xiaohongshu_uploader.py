@@ -333,6 +333,41 @@ class XiaohongshuUploaderTests(unittest.TestCase):
 
         self.assertEqual(len(page.clicks), 2)
 
+    def test_wait_video_uploaded_blocks_until_progress_bar_gone(self):
+        # 回归：以前标题框一出现就当作上传完成，而标题框在上传开始时就可见，
+        # 导致大视频未传完就继续填表、设封面超时。必须等进度条消失且预览区出现。
+        states = iter([(1, 0), (1, 0), (0, 1)])  # (uploading, preview-new) 每轮轮询的计数
+        current = {}
+
+        class UploadPage:
+            def locator(self, selector):
+                key = "uploading" if "uploading" in selector else "preview"
+                return CountLocator(key)
+
+        class CountLocator:
+            def __init__(self, key):
+                self.key = key
+                self.first = self
+
+            async def count(self):
+                return current[self.key]
+
+            async def inner_text(self):
+                return "上传中 50%"
+
+        sleeps = 0
+
+        async def fake_sleep(_):
+            nonlocal sleeps
+            sleeps += 1
+            current["uploading"], current["preview"] = next(states)
+
+        current["uploading"], current["preview"] = next(states)
+        with patch.object(xhs_main.asyncio, "sleep", fake_sleep):
+            asyncio.run(self._publish_app().wait_video_uploaded(UploadPage()))
+
+        self.assertEqual(sleeps, 2)
+
     def test_scheduled_publish_only_clicks_schedule_button(self):
         # 定时发布只能点「定时发布」，误点「发布」会变成立即公开。
         page = PublishPage(success_on_attempt=1)
